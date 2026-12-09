@@ -139,3 +139,50 @@ const inventorySchema = new Schema(
 
 
 export const Inventory = model("Inventory", inventorySchema);
+ 
+// ==========================================
+// AI CONVERSATION MODEL
+// ==========================================
+
+const aiMessageSchema = new Schema(
+  {
+    role: {
+      type: String,
+      enum: ['user', 'model'],
+      required: true
+    },
+
+    text: {
+      type: String,
+      required: true,
+      maxlength: 5000
+    },
+
+    createdAt: {
+      type: Date,
+      default: Date.now
+    }
+  },
+  { _id: true }
+);
+
+const aiConversationSchema = new Schema(
+  {
+    userId: {
+      ...ref('User'),
+      required: true,
+      unique: true
+    },
+
+    messages: {
+      type: [aiMessageSchema],
+      default: []
+    }
+  },
+  { timestamps: true }
+);
+
+export const AIConversation = model(
+  'AIConversation',
+  aiConversationSchema
+);
