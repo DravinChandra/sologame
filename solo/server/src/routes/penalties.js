@@ -1,0 +1,13 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { PenaltyRecord, Quest } from '../models.js';
+import { evaluateOverdue } from '../services/game.js';
+const r = Router();
+r.post('/evaluate', async (req, res) => res.json({ flagged: await evaluateOverdue(req.user._id) }));
+r.get('/history', async (req, res) => res.json(await PenaltyRecord.find({ userId: req.user._id }).sort('-createdAt').populate('questId', 'title difficulty minutes')));
+r.post('/appeal', async (req, res) => { const { id, reason } = z.object({ id: z.string(), reason: z.string().max(500).optional() }).parse(req.body);
+  const p = await PenaltyRecord.findOneAndUpdate({ _id: id, userId: req.user._id }, { status: 'appealed', reason: reason ?? '' }, { new: true }); if (!p) return res.sendStatus(404);
+  await Quest.updateOne({ _id: p.questId, userId: req.user._id }, { status: 'active', deadline: new Date(Date.now() + 864e5) }); res.json(p); });
+r.put('/reason', async (req, res) => { const { id, reason } = z.object({ id: z.string(), reason: z.string().max(200) }).parse(req.body);
+  res.json(await PenaltyRecord.findOneAndUpdate({ _id: id, userId: req.user._id }, { reason }, { new: true })); });
+export default r;

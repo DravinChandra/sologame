@@ -1,0 +1,53 @@
+.solo-character {
+  width: 100%;
+  margin: 0 0 18px;
+  overflow: hidden;
+  border: 1px solid rgba(120, 150, 210, 0.22);
+  border-radius: 18px;
+  background: radial-gradient(circle at 50% 35%, #202c43, #080b13 78%);
+  color: #fff;
+}
+
+.solo-character__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 0;
+}
+
+.solo-character__header h3,
+.solo-character__header p {
+  margin: 0;
+}
+
+.solo-character__header p {
+  margin-top: 4px;
+  color: #9eacc5;
+  font-size: 13px;
+}
+
+.solo-character__controls {
+  display: flex;
+  gap: 8px;
+}
+
+.solo-character__controls button {
+  border: 1px solid rgba(140, 160, 200, 0.3);
+  border-radius: 8px;
+  padding: 7px 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce7ff;
+  cursor: pointer;
+}
+
+.solo-character__controls button.is-active {
+  border-color: #8c6bff;
+  background: rgba(140, 107, 255, 0.22);
+  color: #fff;
+}
+
+.solo-character__canvas {
+  width: 100%;
+  height: 420px;
+}

@@ -1,0 +1,22 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { ResearchProject as P, ResearchSource as S } from '../models.js';
+import { award } from '../services/game.js';
+const r = Router(), own = (req) => ({ _id: req.params.id, userId: req.user._id });
+const f = z.object({ title: z.string().min(1).max(120), domain: z.string().max(60), objectives: z.string().max(5000).optional(), notes: z.string().max(10000).optional(), findings: z.string().max(10000).optional(), conclusion: z.string().max(5000).optional() });
+r.get('/', async (req, res) => res.json(await P.find({ userId: req.user._id }).sort('-updatedAt')));
+r.post('/', async (req, res) => res.status(201).json(await P.create({ ...f.parse(req.body), userId: req.user._id })));
+r.get('/:id', async (req, res) => { const p = await P.findOne(own(req)).populate('sources'); p ? res.json(p) : res.sendStatus(404); });
+r.put('/:id', async (req, res) => { const p = await P.findOneAndUpdate(own(req), f.partial().parse(req.body), { new: true }); p ? res.json(p) : res.sendStatus(404); });
+r.post('/:id/sources', async (req, res) => { const p = await P.findOne(own(req)); if (!p) return res.sendStatus(404);
+  const s = await S.create({ ...z.object({ title: z.string().max(200), author: z.string().max(100).optional(), publisher: z.string().max(100).optional(), URL: z.string().url().optional(), DOI: z.string().max(100).optional(), sourceType: z.string().max(40), verificationStatus: z.enum(['unverified', 'verified-by-user']).optional() }).parse(req.body), researchProjectId: p._id, userId: req.user._id });
+  p.sources.push(s._id); await p.save(); res.status(201).json(s); });
+// Rule-based structural check only. No AI model, and it never invents papers or citations.
+r.post('/:id/analyze', async (req, res) => { const p = await P.findOne(own(req)).populate('sources'); if (!p) return res.sendStatus(404);
+  const gaps = []; if (!p.objectives) gaps.push('No objectives written.'); if (!p.sources.length) gaps.push('No sources added.'); else if (!p.sources.some((s) => s.verificationStatus === 'verified-by-user')) gaps.push('No source marked verified.');
+  if (!p.findings) gaps.push('No findings recorded.'); if (!p.conclusion) gaps.push('No conclusion.'); res.json({ type: 'structural-check', gaps }); });
+r.post('/:id/submit', async (req, res) => { const p = await P.findOne(own(req)).populate('sources'); if (!p || p.submitted || !p.conclusion) return res.status(400).json({ error: 'Needs an unsubmitted project with a conclusion' });
+  const scores = z.array(z.number().int().min(1).max(5)).length(7).parse(req.body.scores), verified = p.sources.some((s) => s.verificationStatus === 'verified-by-user');
+  const xp = Math.round(scores.reduce((a, b) => a + b, 0) / 35 * 100 * (verified ? 1 : .5)); p.submitted = true; p.evaluation = { scores, xp, kind: 'self-assessment' }; p.progress = 100; await p.save();
+  await award(req.user, { xp, attr: 3 }); res.json(p); });
+export default r;

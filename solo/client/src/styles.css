@@ -1,0 +1,11 @@
+*{box-sizing:border-box}body{margin:0;background:#05070f;color:#e6ebff;font:15px system-ui,sans-serif}
+.ui{position:relative;z-index:1;max-width:860px;margin:auto;padding:12px 14px 80px}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px 0;position:sticky;top:0;background:rgba(5,7,15,.6);backdrop-filter:blur(10px);z-index:3}
+nav b{color:#3fb2ff;text-shadow:0 0 12px #3fb2ff;margin-right:8px;white-space:nowrap;align-self:center}
+.c{background:rgba(20,28,60,.55);border:1px solid rgba(110,140,255,.3);border-radius:14px;padding:14px;margin:10px 0;backdrop-filter:blur(10px)}
+button{background:linear-gradient(135deg,#1c6fe0,#7a4ae0);color:#fff;border:0;border-radius:8px;padding:7px 13px;margin:2px 4px 2px 0;cursor:pointer}
+button.g{background:none;border:1px solid rgba(110,140,255,.35);color:#9aa5d6}button.on{outline:1px solid #3fb2ff}
+input,select,textarea{background:rgba(255,255,255,.07);border:1px solid rgba(110,140,255,.3);color:#e6ebff;border-radius:8px;padding:7px;margin:3px}textarea{width:100%}
+.bar{height:10px;background:rgba(255,255,255,.1);border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#3fb2ff,#9a6bff);box-shadow:0 0 12px #3fb2ff}
+.m{color:#8a93b8;font-size:13px}.tag{border:1px solid rgba(110,140,255,.3);border-radius:6px;padding:0 6px;font-size:12px;margin-left:4px}
+#t{position:fixed;right:12px;bottom:12px;z-index:9;display:flex;flex-direction:column;gap:6px}.n{background:#0a1230;border:1px solid #3fb2ff;border-radius:10px;padding:8px 12px;box-shadow:0 0 16px rgba(63,178,255,.4)}
