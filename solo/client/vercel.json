@@ -1,0 +1,9 @@
+
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://sologame-hseb.onrender.com/api/$1"
+    }
+  ]
+}
