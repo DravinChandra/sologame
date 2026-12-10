@@ -4,6 +4,7 @@ import { User, Quest, PenaltyRecord } from '../models.js';
 // ==========================================
 // SOLO SYSTEM - CENTRAL GAME ENGINE
 // ==========================================
+export const EXCUSED = 'EXCUSED';
 
 export const XP = {
   Easy: 10,
