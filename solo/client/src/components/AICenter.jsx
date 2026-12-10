@@ -10,75 +10,110 @@ const API_BASE = (
   import.meta.env.VITE_API_URL || 'http://localhost:4000'
 ).replace(/\/+$/, '');
 
-const request = async (path, method = 'GET', body) => {
+async function request(path, method = 'GET', body) {
   const token = localStorage.getItem('token');
 
   if (!token) {
-    throw new Error('Login token missing. Please login again.');
+    throw new Error('Login session missing. Please login again.');
   }
 
-  // Ensure path starts with /
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const cleanPath = path.startsWith('/')
+    ? path
+    : `/${path}`;
 
-  const response = await fetch(`${API_BASE}/api${cleanPath}`, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE}/api${cleanPath}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: body !== undefined
+        ? JSON.stringify(body)
+        : undefined,
+    });
+  } catch (error) {
+    throw new Error(
+      'Cannot connect to SOLO SYSTEM backend. Check your internet or backend URL.'
+    );
+  }
 
   const data = await response.json().catch(() => ({}));
 
   if (response.status === 401) {
-    throw new Error('Session expired or token invalid. Please login again.');
+    throw new Error(
+      'Authentication failed. Please logout and login again.'
+    );
+  }
+
+  if (response.status === 429) {
+    throw new Error(
+      data.error || 'AI request limit reached. Try again later.'
+    );
   }
 
   if (!response.ok) {
     throw new Error(
       data.error ||
       data.message ||
-      `Request failed (${response.status})`
+      `Server error: ${response.status}`
     );
   }
 
   return data;
-};
+}
 
 // ============================================
 // DASHBOARD CONTEXT
 // ============================================
 
-function snapshotFromDashboard(d) {
+function getDashboardContext(d) {
   return {
-    level: d?.level?.level || 1,
-    xp: d?.xp || 0,
-    streak: d?.streak || 0,
+    level: d?.level?.level ?? 1,
+    xp: d?.xp ?? 0,
+    streak: d?.streak ?? 0,
 
     levelProgress: d?.level
       ? {
           into: d.level.into,
           next: d.level.next,
+          progress: d.level.progress,
         }
-      : undefined,
+      : null,
 
-    attr: Array.isArray(d?.attr) ? d.attr : [],
+    attr: Array.isArray(d?.attr)
+      ? d.attr
+      : [],
 
     quests: Array.isArray(d?.quests)
-      ? d.quests.slice(0, 12).map((q) => ({
-          title: q.title,
-          difficulty: q.difficulty,
-          status: q.status,
-          xp: q.xp,
-          minutes: q.minutes,
+      ? d.quests.slice(0, 12).map((quest) => ({
+          title: quest.title,
+          difficulty: quest.difficulty,
+          status: quest.status,
+          minutes: quest.minutes,
         }))
       : [],
   };
 }
 
 // ============================================
-// AI CENTER COMPONENT
+// MESSAGE NORMALIZER
+// ============================================
+
+function normalizeMessage(item) {
+  return {
+    role: item?.role === 'user'
+      ? 'user'
+      : 'model',
+
+    text: String(item?.text || ''),
+  };
+}
+
+// ============================================
+// MAIN COMPONENT
 // ============================================
 
 export default function AICenter({
@@ -91,45 +126,52 @@ export default function AICenter({
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState('');
 
-  const [busy, setBusy] = useState(false);
-
   const [goal, setGoal] = useState('');
   const [availableMinutes, setAvailableMinutes] = useState(60);
 
   const [suggestions, setSuggestions] = useState([]);
   const [analysis, setAnalysis] = useState(null);
 
+  const [busy, setBusy] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [error, setError] = useState('');
+
   const context = useMemo(
-    () => snapshotFromDashboard(d),
+    () => getDashboardContext(d),
     [d]
   );
 
   // ============================================
-  // LOAD AI CHAT HISTORY
+  // LOAD CHAT HISTORY
   // ============================================
 
   useEffect(() => {
     let active = true;
 
-    const loadHistory = async () => {
+    async function loadHistory() {
+      setHistoryLoading(true);
+
       try {
         const data = await request('/ai/history');
 
         if (!active) return;
 
-        const history = Array.isArray(data)
-          ? data
-          : Array.isArray(data?.messages)
-            ? data.messages
-            : [];
+        const history = Array.isArray(data?.messages)
+          ? data.messages
+          : [];
 
-        setMessages(history);
-      } catch (error) {
+        setMessages(history.map(normalizeMessage));
+        setError('');
+      } catch (err) {
         if (active) {
-          say('AI ERROR', error.message);
+          setError(err.message);
+        }
+      } finally {
+        if (active) {
+          setHistoryLoading(false);
         }
       }
-    };
+    }
 
     loadHistory();
 
@@ -139,152 +181,158 @@ export default function AICenter({
   }, []);
 
   // ============================================
-  // SEND MESSAGE TO AI MENTOR
+  // SEND CHAT MESSAGE
   // ============================================
 
-  const sendMessage = async (event) => {
+  async function sendMessage(event) {
     event?.preventDefault();
 
     const cleanMessage = message.trim();
 
-    if (busy) return;
+    if (!cleanMessage || busy) return;
 
-    if (
-      cleanMessage.length < 1 ||
-      cleanMessage.length > 2000
-    ) {
-      say('AI', 'Message must contain 1–2000 characters.');
+    if (cleanMessage.length > 2000) {
+      setError('Message cannot exceed 2000 characters.');
       return;
     }
 
     setBusy(true);
+    setError('');
+    setMessage('');
 
-    setMessages((old) => [
-      ...old,
+    setMessages((previous) => [
+      ...previous,
       {
         role: 'user',
         text: cleanMessage,
       },
     ]);
 
-    setMessage('');
-
     try {
-      const result = await request('/ai/chat', 'POST', {
+      const data = await request('/ai/chat', 'POST', {
         message: cleanMessage,
         context,
       });
 
-      if (!result.answer) {
+      if (!data?.answer) {
         throw new Error('AI returned an empty response.');
       }
 
-      setMessages((old) => [
-        ...old,
+      setMessages((previous) => [
+        ...previous,
         {
           role: 'model',
-          text: result.answer,
+          text: data.answer,
         },
       ]);
-    } catch (error) {
+    } catch (err) {
+      setError(err.message);
+
+      // Keep user's message available for retry.
       setMessage(cleanMessage);
-      say('AI ERROR', error.message);
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   // ============================================
-  // GENERATE AI QUESTS
+  // GENERATE QUESTS
   // ============================================
 
-  const generateQuests = async () => {
+  async function generateQuests() {
     if (busy) return;
 
     if (!goal.trim()) {
-      say('AI', 'Please enter your goal for today.');
+      setError('Please enter your goal first.');
       return;
     }
 
     setBusy(true);
+    setError('');
+    setSuggestions([]);
 
     try {
-      const result = await request('/ai/quests', 'POST', {
+      const data = await request('/ai/quests', 'POST', {
         goal: goal.trim(),
         availableMinutes,
         context,
       });
 
-      const generatedQuests = Array.isArray(result.quests)
-        ? result.quests
+      const quests = Array.isArray(data?.quests)
+        ? data.quests
         : [];
 
-      setSuggestions(generatedQuests);
+      setSuggestions(quests);
 
-      if (!generatedQuests.length) {
-        say('AI', 'No quest suggestions returned. Try again.');
+      if (!quests.length) {
+        setError('No quests generated. Please try again.');
       }
-    } catch (error) {
-      say('AI ERROR', error.message);
+    } catch (err) {
+      setError(err.message);
     } finally {
       setBusy(false);
     }
-  };
+  }
 
   // ============================================
-  // ADD GENERATED QUEST TO EXISTING SYSTEM
+  // ADD QUEST TO EXISTING QUEST SYSTEM
   // ============================================
 
-  const addQuest = async (quest) => {
-    try {
-      await request('/quests', 'POST', {
-        title: quest.title,
-        difficulty: quest.difficulty,
-        attr: quest.attr,
-        minutes: quest.minutes,
-        criteria: quest.description,
-        deadline: new Date(
-          Date.now() + 86400000
-        ).toISOString(),
-      });
-
-      setSuggestions((old) =>
-        old.filter((item) => item !== quest)
-      );
-
-      say(
-        'SYSTEM',
-        'Quest added. XP will be awarded only by your existing completion rules.'
-      );
-
-      // Refresh existing dashboard data
-      onRefresh();
-    } catch (error) {
-      say('QUEST ERROR', error.message);
-    }
-  };
-
-  // ============================================
-  // AI PERFORMANCE ANALYSIS
-  // ============================================
-
-  const analyze = async () => {
+  async function addQuest(quest) {
     if (busy) return;
 
     setBusy(true);
+    setError('');
 
     try {
-      const result = await request('/ai/analyze', 'POST', {
-        context,
+      await request('/quests', 'POST', {
+        title: quest.title,
+        description: quest.description,
+        difficulty: quest.difficulty,
+        attr: quest.attr,
+        minutes: quest.minutes,
+        deadline: new Date(
+          Date.now() + 24 * 60 * 60 * 1000
+        ).toISOString(),
       });
 
-      setAnalysis(result);
-    } catch (error) {
-      say('AI ERROR', error.message);
+      setSuggestions((previous) =>
+        previous.filter((item) => item !== quest)
+      );
+
+      say('SYSTEM', 'Quest added successfully.');
+
+      await onRefresh();
+    } catch (err) {
+      setError(err.message);
     } finally {
       setBusy(false);
     }
-  };
+  }
+
+  // ============================================
+  // PERFORMANCE ANALYSIS
+  // ============================================
+
+  async function analyzePerformance() {
+    if (busy) return;
+
+    setBusy(true);
+    setError('');
+    setAnalysis(null);
+
+    try {
+      const data = await request('/ai/analyze', 'POST', {
+        context,
+      });
+
+      setAnalysis(data);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // ============================================
   // UI
@@ -316,38 +364,61 @@ export default function AICenter({
       {/* TABS */}
 
       <nav className="ai-tabs">
-        {[
-          'Mentor',
-          'Quest Generator',
-          'Performance',
-        ].map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={tab === item ? 'active' : ''}
-            onClick={() => setTab(item)}
-          >
-            {item}
-          </button>
-        ))}
+        {['Mentor', 'Quest Generator', 'Performance'].map(
+          (item) => (
+            <button
+              key={item}
+              type="button"
+              className={tab === item ? 'active' : ''}
+              onClick={() => {
+                setTab(item);
+                setError('');
+              }}
+            >
+              {item}
+            </button>
+          )
+        )}
       </nav>
 
-      {/* ======================================
-          AI MENTOR
-      ====================================== */}
+      {/* ERROR */}
+
+      {error && (
+        <div className="ai-error" role="alert">
+          <span>{error}</span>
+
+          <button
+            type="button"
+            onClick={() => setError('')}
+            aria-label="Dismiss error"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* ========================================
+          MENTOR
+      ======================================== */}
 
       {tab === 'Mentor' && (
         <div className="ai-panel">
 
           <div className="ai-chat-list">
 
-            {!messages.length && (
+            {historyLoading && (
+              <div className="ai-thinking">
+                Loading chat history...
+              </div>
+            )}
+
+            {!historyLoading && messages.length === 0 && (
               <div className="ai-empty">
                 <b>Welcome to SOLO AI.</b>
 
                 <span>
-                  Ask about your study plan, coding practice,
-                  project priorities or daily routine.
+                  Ask me about DSA, programming, projects,
+                  study planning or productivity.
                 </span>
               </div>
             )}
@@ -359,12 +430,10 @@ export default function AICenter({
                     ? 'user'
                     : 'assistant'
                 }`}
-                key={`${index}-${item.createdAt || ''}`}
+                key={index}
               >
                 <small>
-                  {item.role === 'user'
-                    ? 'YOU'
-                    : 'SOLO AI'}
+                  {item.role === 'user' ? 'YOU' : 'SOLO AI'}
                 </small>
 
                 <p>{item.text}</p>
@@ -373,56 +442,60 @@ export default function AICenter({
 
             {busy && (
               <div className="ai-thinking">
-                SOLO AI is thinking…
+                SOLO AI is thinking...
               </div>
             )}
           </div>
-
-          {/* CHAT INPUT */}
 
           <form
             className="ai-composer"
             onSubmit={sendMessage}
           >
             <input
+              type="text"
               value={message}
               onChange={(event) =>
                 setMessage(event.target.value)
               }
               placeholder="Ask your AI mentor..."
               maxLength={2000}
-              minLength={1}
               disabled={busy}
             />
 
             <button
-              disabled={busy || !message.trim()}
               type="submit"
+              disabled={busy || !message.trim()}
             >
-              {busy ? 'Sending…' : 'Send'}
+              {busy ? 'Sending...' : 'Send'}
             </button>
           </form>
         </div>
       )}
 
-      {/* ======================================
+      {/* ========================================
           QUEST GENERATOR
-      ====================================== */}
+      ======================================== */}
 
       {tab === 'Quest Generator' && (
         <div className="ai-panel">
 
-          <h3>Generate personalized quests</h3>
+          <h3>AI Quest Generator</h3>
+
+          <p>
+            Generate realistic quests based on your daily goals.
+          </p>
 
           <label>
-            Your goal for today
+            Your goal
 
             <input
+              type="text"
               value={goal}
               onChange={(event) =>
                 setGoal(event.target.value)
               }
-              placeholder="e.g. Improve DSA and build my React project"
+              placeholder="Example: Learn DSA and React"
+              maxLength={300}
             />
           </label>
 
@@ -432,9 +505,7 @@ export default function AICenter({
             <select
               value={availableMinutes}
               onChange={(event) =>
-                setAvailableMinutes(
-                  Number(event.target.value)
-                )
+                setAvailableMinutes(Number(event.target.value))
               }
             >
               <option value={30}>30 minutes</option>
@@ -442,18 +513,17 @@ export default function AICenter({
               <option value={90}>1.5 hours</option>
               <option value={120}>2 hours</option>
               <option value={180}>3 hours</option>
+              <option value={240}>4 hours</option>
             </select>
           </label>
 
           <button
             type="button"
-            disabled={busy}
             onClick={generateQuests}
+            disabled={busy}
           >
-            {busy ? 'Generating…' : 'Generate quests'}
+            {busy ? 'Generating...' : 'Generate quests'}
           </button>
-
-          {/* GENERATED QUESTS */}
 
           <div className="ai-suggestion-list">
             {suggestions.map((quest, index) => (
@@ -464,16 +534,13 @@ export default function AICenter({
                 <div className="ai-suggestion-title">
                   <h4>{quest.title}</h4>
 
-                  <span>
-                    {quest.xp} suggested XP
-                  </span>
+                  <span>{quest.xp} suggested XP</span>
                 </div>
 
                 <p>{quest.description}</p>
 
                 <small>
-                  {quest.difficulty} · {quest.minutes} min ·
-                  Attribute #{Number(quest.attr) + 1}
+                  {quest.difficulty} · {quest.minutes} minutes
                 </small>
 
                 <p className="ai-reason">
@@ -483,6 +550,7 @@ export default function AICenter({
                 <button
                   type="button"
                   onClick={() => addQuest(quest)}
+                  disabled={busy}
                 >
                   Add to my quests
                 </button>
@@ -492,62 +560,64 @@ export default function AICenter({
         </div>
       )}
 
-      {/* ======================================
-          PERFORMANCE ANALYSIS
-      ====================================== */}
+      {/* ========================================
+          PERFORMANCE
+      ======================================== */}
 
       {tab === 'Performance' && (
         <div className="ai-panel">
 
-          <h3>Progress analysis</h3>
+          <h3>AI Performance Analysis</h3>
 
           <p>
-            Gemini reviews the dashboard snapshot currently
-            available to your account.
+            Get insights based on your current SOLO SYSTEM
+            dashboard data.
           </p>
 
           <button
             type="button"
+            onClick={analyzePerformance}
             disabled={busy}
-            onClick={analyze}
           >
-            {busy
-              ? 'Analyzing…'
-              : 'Analyze my progress'}
+            {busy ? 'Analyzing...' : 'Analyze my progress'}
           </button>
 
           {analysis && (
             <div className="ai-analysis">
 
               <h4>Summary</h4>
-
               <p>{analysis.summary}</p>
 
-              {[
-                ['Strengths', analysis.strengths],
-                ['Areas to improve', analysis.improvements],
-                ['Suggested next actions', analysis.nextActions],
-              ].map(([heading, items]) => (
-                <div key={heading}>
-                  <h4>{heading}</h4>
+              <h4>Strengths</h4>
+              <ul>
+                {(analysis.strengths || []).map(
+                  (item, index) => (
+                    <li key={index}>{item}</li>
+                  )
+                )}
+              </ul>
 
-                  <ul>
-                    {(Array.isArray(items) ? items : []).map(
-                      (item, index) => (
-                        <li key={index}>{item}</li>
-                      )
-                    )}
-                  </ul>
-                </div>
-              ))}
+              <h4>Areas to improve</h4>
+              <ul>
+                {(analysis.improvements || []).map(
+                  (item, index) => (
+                    <li key={index}>{item}</li>
+                  )
+                )}
+              </ul>
 
-              <h4>
-                Character evolution suggestion
-              </h4>
+              <h4>Next actions</h4>
+              <ul>
+                {(analysis.nextActions || []).map(
+                  (item, index) => (
+                    <li key={index}>{item}</li>
+                  )
+                )}
+              </ul>
 
-              <p>
-                {analysis.characterRecommendation}
-              </p>
+              <h4>Character recommendation</h4>
+              <p>{analysis.characterRecommendation}</p>
+
             </div>
           )}
         </div>
@@ -556,9 +626,8 @@ export default function AICenter({
       {/* FOOTER */}
 
       <footer className="ai-footnote">
-        AI suggestions can be imperfect. Review quests before
-        adding them. Your existing backend controls XP, levels
-        and penalties.
+        AI suggestions are recommendations only. Your existing
+        backend controls quests, XP, levels and rewards.
       </footer>
 
     </section>
