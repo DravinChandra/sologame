@@ -6,18 +6,48 @@ import './solo-character.css';
 const Scene = lazy(() => import('./Scene.jsx'));
 const AvatarPanel = lazy(() => import('./components/AvatarPanel.jsx'));
 
+// In Vercel, set VITE_API_URL to:
+// https://sologame-hseb.onrender.com
+// Do not include /api at the end; this file adds it automatically.
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:4000')
+  .trim()
+  .replace(/\/+$/, '')
+  .replace(/\/api$/i, '');
+
 const api = async (p, m = 'GET', b) => {
-  const r = await fetch('/api' + p, {
-    method: m,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + (localStorage.token || '')
-    },
-    body: b && JSON.stringify(b)
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof j.error === 'string' ? j.error : 'Request failed');
-  return j;
+  // All requests go directly to the Render backend in production.
+  const path = p.startsWith('/') ? p : `/${p}`;
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE}/api${path}`, {
+      method: m,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(localStorage.token
+          ? { Authorization: `Bearer ${localStorage.token}` }
+          : {})
+      },
+      body: b === undefined ? undefined : JSON.stringify(b)
+    });
+  } catch (error) {
+    throw new Error(
+      'Cannot connect to the backend. Check VITE_API_URL and Render deployment.'
+    );
+  }
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const message =
+      (typeof data.error === 'string' && data.error) ||
+      (typeof data.message === 'string' && data.message) ||
+      `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+
+  return data;
 };
 
 const ATTR = ['INTELLIGENCE', 'STRENGTH', 'DISCIPLINE', 'KNOWLEDGE', 'WEALTH', 'CHARISMA'];
