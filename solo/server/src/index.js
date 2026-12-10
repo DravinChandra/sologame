@@ -10,9 +10,6 @@ import helmet from 'helmet';
 import cron from 'node-cron';
 import mongoose from 'mongoose';
 
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 // Routes
 import auth, { protect } from './routes/auth.js';
 import quests from './routes/quests.js';
@@ -28,16 +25,26 @@ import inventoryRoutes from './routes/inventory.js';
 // Services
 import { evaluateOverdue } from './services/game.js';
 
-// Configuration
+// ------------------------------------
+// CONFIGURATION
+// ------------------------------------
+
 const PORT = process.env.PORT || 4000;
 
-const dist = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '../../client/dist'
-);
-
-// Express application
 const app = express();
+
+// Vercel frontend URL goes in Render environment variables.
+// Multiple origins can be separated by commas.
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  ...(process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean)
+];
+
+app.disable('x-powered-by');
 
 // ------------------------------------
 // GLOBAL MIDDLEWARE
@@ -46,14 +53,18 @@ const app = express();
 app.use(helmet());
 
 app.use(cors({
-  origin: [
-    'http://localhost:5173',
-    'http://127.0.0.1:5173'
-  ],
+  origin(origin, callback) {
+    // Allow requests without Origin (health checks, server clients).
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    console.warn('Blocked CORS origin:', origin);
+    return callback(new Error('Origin not allowed by CORS'));
+  },
   credentials: true
 }));
 
-// Parse JSON request bodies BEFORE routes
 app.use(express.json({
   limit: '1mb'
 }));
@@ -73,7 +84,8 @@ app.get('/api/health', (req, res) => {
     database:
       mongoose.connection.readyState === 1
         ? 'Connected'
-        : 'Disconnected'
+        : 'Disconnected',
+    environment: process.env.NODE_ENV || 'development'
   });
 });
 
@@ -104,15 +116,15 @@ app.use('/api/accountability', protect, accountability);
 app.use('/api/avatar', protect, avatar);
 
 // ------------------------------------
-// FRONTEND STATIC FILES
+// API 404 HANDLER
 // ------------------------------------
 
-app.use(express.static(dist));
-
-app.get(/^(?!\/api).*/, (req, res) => {
-  res.sendFile(
-    path.join(dist, 'index.html')
-  );
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    success: false,
+    error: 'API endpoint not found',
+    path: req.originalUrl
+  });
 });
 
 // ------------------------------------
@@ -136,6 +148,13 @@ app.use((err, req, res, next) => {
     });
   }
 
+  if (err.message === 'Origin not allowed by CORS') {
+    return res.status(403).json({
+      success: false,
+      error: 'Origin not allowed'
+    });
+  }
+
   return res.status(500).json({
     success: false,
     error: 'Internal Server Error'
@@ -149,11 +168,11 @@ app.use((err, req, res, next) => {
 async function startServer() {
   try {
     if (!process.env.MONGO_URI) {
-      throw new Error('MONGO_URI is missing in .env');
+      throw new Error('MONGO_URI is missing');
     }
 
     if (!process.env.JWT_SECRET) {
-      throw new Error('JWT_SECRET is missing in .env');
+      throw new Error('JWT_SECRET is missing');
     }
 
     console.log('Connecting to MongoDB...');
@@ -172,16 +191,18 @@ async function startServer() {
       }
     });
 
-    const server = app.listen(PORT, '127.0.0.1', () => {
+    // Render requires binding to 0.0.0.0
+    const server = app.listen(PORT, '0.0.0.0', () => {
       console.log('--------------------------------');
       console.log('SOLO SYSTEM BACKEND STARTED');
-      console.log(`Server: http://127.0.0.1:${PORT}`);
-      console.log(`Health: http://127.0.0.1:${PORT}/api/health`);
+      console.log(`Port: ${PORT}`);
+      console.log('Host: 0.0.0.0');
+      console.log('/api/health is available');
       console.log('Database: Connected');
       console.log('--------------------------------');
     });
 
-    server.on('error', (error) => {
+    server.on('error', error => {
       console.error('HTTP Server Error:', error);
     });
 
