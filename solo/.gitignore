@@ -1,0 +1,17 @@
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build files
+dist/
+build/
+
+# Firebase private credentials
+serviceAccountKey.json
+ 
+ # Secrets - never upload\n solo/server/.env\n solo/server/serviceAccountKey.json
