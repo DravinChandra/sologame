@@ -1,28 +1,35 @@
 
 import admin from "firebase-admin";
+import fs from "fs";
+import path from "path";
 
 let serviceAccount;
 
-try {
-  const credentials = process.env.FIREBASE_SERVICE_ACCOUNT;
+if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+  serviceAccount = JSON.parse(
+    process.env.FIREBASE_SERVICE_ACCOUNT
+  );
+} else {
+  const keyPath = path.join(
+    process.cwd(),
+    "serviceAccountKey.json"
+  );
 
-  if (!credentials) {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT environment variable missing");
+  if (!fs.existsSync(keyPath)) {
+    throw new Error("Firebase credentials missing");
   }
 
-  serviceAccount = JSON.parse(credentials);
-
-  if (!admin.apps.length) {
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
-    });
-  }
-
-  console.log("Firebase Admin initialized successfully");
-
-} catch (error) {
-  console.error("Firebase Admin initialization failed:", error.message);
-  throw error;
+  serviceAccount = JSON.parse(
+    fs.readFileSync(keyPath, "utf8")
+  );
 }
+
+if (!admin.apps.length) {
+  admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount),
+  });
+}
+
+console.log("Firebase Admin initialized");
 
 export default admin;
