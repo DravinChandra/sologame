@@ -4,10 +4,11 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { User } from '../models.js';
+import { firebaseAuth } from '../../firebaseAdmin.js';
 
 const r = Router();
 
-// Async error handler for Express 4
+// Express 4 async error handler
 const asyncHandler = (fn) => {
   return (req, res, next) => {
     Promise.resolve(fn(req, res, next)).catch(next);
@@ -26,10 +27,14 @@ const loginSchema = z.object({
   password: z.string().min(8).max(100)
 });
 
-// JWT token generator
+const googleSchema = z.object({
+  idToken: z.string().min(1)
+});
+
+// Generate SOLO JWT
 const generateToken = (user) => {
   if (!process.env.JWT_SECRET) {
-    throw new Error('JWT_SECRET is missing in environment variables');
+    throw new Error('JWT_SECRET is missing');
   }
 
   return jwt.sign(
@@ -38,6 +43,13 @@ const generateToken = (user) => {
     { expiresIn: '7d' }
   );
 };
+
+// User response
+const userResponse = (user) => ({
+  id: user._id,
+  name: user.name,
+  email: user.email
+});
 
 // REGISTER
 r.post('/register', asyncHandler(async (req, res) => {
@@ -68,15 +80,11 @@ r.post('/register', asyncHandler(async (req, res) => {
     success: true,
     message: 'Registration successful',
     token,
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email
-    }
+    user: userResponse(user)
   });
 }));
 
-// LOGIN
+// EMAIL / PASSWORD LOGIN
 r.post('/login', asyncHandler(async (req, res) => {
   const data = loginSchema.parse(req.body);
 
@@ -84,7 +92,7 @@ r.post('/login', asyncHandler(async (req, res) => {
 
   const user = await User.findOne({ email });
 
-  if (!user) {
+  if (!user || !user.passwordHash) {
     return res.status(401).json({
       success: false,
       error: 'Invalid email or password'
@@ -109,11 +117,72 @@ r.post('/login', asyncHandler(async (req, res) => {
     success: true,
     message: 'Login successful',
     token,
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email
+    user: userResponse(user)
+  });
+}));
+
+// GOOGLE LOGIN
+r.post('/google', asyncHandler(async (req, res) => {
+  const data = googleSchema.parse(req.body);
+
+  // Verify Firebase ID token
+  const decodedToken = await firebaseAuth.verifyIdToken(
+    data.idToken,
+    true
+  );
+
+  // Only accept verified Google email
+  if (!decodedToken.email || !decodedToken.email_verified) {
+    return res.status(401).json({
+      success: false,
+      error: 'Google email is not verified'
+    });
+  }
+
+  const email = decodedToken.email.trim().toLowerCase();
+
+  // Find existing SOLO account
+  let user = await User.findOne({ email });
+
+  let isNewUser = false;
+
+  // Create account if it does not exist
+  if (!user) {
+    try {
+      user = await User.create({
+        email,
+        name: decodedToken.name?.trim().slice(0, 30) || 'Hunter'
+      });
+
+      isNewUser = true;
+
+    } catch (error) {
+      // Handle simultaneous account creation
+      if (error.code === 11000) {
+        user = await User.findOne({ email });
+      } else {
+        throw error;
+      }
     }
+  }
+
+  if (!user) {
+    return res.status(500).json({
+      success: false,
+      error: 'Unable to create or find user'
+    });
+  }
+
+  // Generate existing SOLO JWT
+  const token = generateToken(user);
+
+  return res.status(isNewUser ? 201 : 200).json({
+    success: true,
+    message: isNewUser
+      ? 'Google registration successful'
+      : 'Google login successful',
+    token,
+    user: userResponse(user)
   });
 }));
 
@@ -130,7 +199,10 @@ export const protect = asyncHandler(async (req, res, next) => {
 
   const token = authHeader.split(' ')[1];
 
-  const decoded = jwt.verify(token, process.env.JWT_SECRET);
+  const decoded = jwt.verify(
+    token,
+    process.env.JWT_SECRET
+  );
 
   const user = await User.findById(decoded.id);
 

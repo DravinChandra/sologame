@@ -2,6 +2,8 @@ import { useEffect, useState, lazy, Suspense } from 'react';
 import AICenter from './components/AICenter.jsx';
 import { motion, AnimatePresence } from 'framer-motion';
 import SoloCharacter from './components/SoloCharacter.jsx';
+import MasterDashboard from './components/dashboard/MasterDashboard.jsx';
+import AuthPage from './components/auth/AuthPage.jsx';
 import './solo-character.css';
 const Scene = lazy(() => import('./Scene.jsx'));
 const AvatarPanel = lazy(() => import('./components/AvatarPanel.jsx'));
@@ -82,8 +84,8 @@ function Auth({ onIn, say }) {
   return (
     <Card>
       <h2>SOLO SYSTEM</h2>
-      <input placeholder="email" onChange={(e) => setF({ ...f, email: e.target.value })} />
-      <input type="password" placeholder="password (8+ chars)" onChange={(e) => setF({ ...f, password: e.target.value })} />
+      <input type="email" autoComplete="email" placeholder="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+      <input type="password" autoComplete="current-password" placeholder="password (8+ chars)" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
       <button onClick={() => go('login')}>Log in</button>
       <button className="g" onClick={() => go('register')}>Register</button>
     </Card>
@@ -352,30 +354,83 @@ export default function App() {
       </>;
     }
 
-    // Dashboard
+    // Main dashboard: uses the modular components from components/dashboard.
+    const questList = Array.isArray(d.quests) ? d.quests : [];
+    const completedCount = questList.filter((q) =>
+      q.status === 'completed' || q.completed === true
+    ).length;
+
+    // Backend attributes are stored as an array in this order:
+    // INTELLIGENCE, STRENGTH, DISCIPLINE, KNOWLEDGE, WEALTH, CHARISMA.
+    const attributes = {
+      intelligence: Number(d.attr?.[0] || 0),
+      strength: Number(d.attr?.[1] || 0),
+      discipline: Number(d.attr?.[2] || 0),
+      knowledge: Number(d.attr?.[3] || 0),
+      wealth: Number(d.attr?.[4] || 0),
+      charisma: Number(d.attr?.[5] || 0),
+    };
+
+    let savedUser = {};
+    try {
+      savedUser = JSON.parse(localStorage.getItem('soloUser') || '{}');
+    } catch {
+      savedUser = {};
+    }
+
+    const dashboardUser = {
+      name: d.user?.name || d.name || savedUser.name || 'Hunter',
+      email: d.user?.email || d.email || savedUser.email || '',
+      level: lvl,
+      rank: rank(lvl) + '-RANK',
+      // `into` and `next` are the current-level progress values used by the old UI.
+      xp: Number(d.level?.into ?? 0),
+      nextLevelXp: Math.max(1, Number(d.level?.next ?? 100)),
+      avatar: d.user?.avatar || savedUser.avatar || '',
+    };
+
     return <>
-      <SoloCharacter level={lvl} />
-      <Card>
-        <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-          <div style={{ font: '700 52px system-ui', color: '#9a6bff', textShadow: '0 0 20px #9a6bff' }}>
-            {rank(lvl)}
-          </div>
-          <div style={{ flex: 1 }}>
-            <h2 style={{ margin: 0 }}>Level {lvl}</h2>
-            <span className="m">{d.xp} XP · streak {d.streak}</span>
-            <Bar v={d.level.into / d.level.next * 100} />
-          </div>
-        </div>
-        <button onClick={() => api('/quests/generate', 'POST').then(() => {
-          setEvt({ k: 'focus', t: Date.now() });
-          load();
-        })}>
+      <div style={{ marginBottom: 16 }}>
+        <button onClick={() => api('/quests/generate', 'POST')
+          .then(() => {
+            setEvt({ k: 'focus', t: Date.now() });
+            say('SYSTEM', 'Daily quests generated');
+            load();
+          })
+          .catch((e) => say('ERROR', e.message))}>
           Generate daily quests
         </button>
-      </Card>
-      {d.quests
-        .filter((q) => q.status === 'active' || q.status === 'missed')
-        .map((q) => <QRow key={q._id} q={q} act={act} />)}
+      </div>
+
+      <MasterDashboard
+        user={dashboardUser}
+        stats={{
+          completed: completedCount,
+          total: questList.length,
+          streak: Number(d.streak || 0),
+          totalXp: Number(d.xp || 0),
+        }}
+        attributes={attributes}
+        quests={questList.map((q) => ({
+          ...q,
+          completed: q.status === 'completed' || q.completed === true,
+          description: q.description || q.criteria || '',
+          category: q.category || ATTR[q.attr] || 'GENERAL',
+        }))}
+        activities={[]}
+        onQuestComplete={(quest) => act(
+          quest._id || quest.id,
+          quest.status === 'missed' ? 'recover' : 'complete'
+        )}
+        onNavigate={(nextTab) => {
+          const target = {
+            dashboard: 'Dashboard',
+            quests: 'Quests',
+            stats: 'Character',
+          }[nextTab];
+          if (target) setTab(target);
+        }}
+      />
     </>;
   };
 
@@ -383,7 +438,7 @@ export default function App() {
     {ok && <Suspense fallback={null}><Scene level={lvl} /></Suspense>}
 
     <div className="ui">
-      {!ok ? <Auth onIn={() => setOk(true)} say={say} /> : !d ? null : <>
+      {!ok ? <AuthPage api={api} onIn={() => setOk(true)} say={say} /> : !d ? null : <>
         <nav>
           <b>SOLO SYSTEM</b>
           {['Dashboard', 'Quests', 'Avatar', 'Character' ,'AI', 'Research', 'Consequences'].map((t) => (
