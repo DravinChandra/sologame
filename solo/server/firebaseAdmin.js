@@ -16,7 +16,9 @@ if (process.env.FIREBASE_SERVICE_ACCOUNT) {
   );
 
   if (!fs.existsSync(keyPath)) {
-    throw new Error("Firebase credentials missing");
+    throw new Error(
+      "Firebase credentials missing. Add FIREBASE_SERVICE_ACCOUNT in Render."
+    );
   }
 
   serviceAccount = JSON.parse(
@@ -30,6 +32,6 @@ if (!admin.apps.length) {
   });
 }
 
-console.log("Firebase Admin initialized");
+console.log("Firebase Admin initialized successfully");
 
 export default admin;
