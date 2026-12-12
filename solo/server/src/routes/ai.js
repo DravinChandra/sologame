@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 
-import AIConversation from '../models/AIconversation.js';
+import AIConversation from '../models/AIConversation.js';
 
 import {
   generateText,
